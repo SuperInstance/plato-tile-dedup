@@ -273,12 +273,6 @@ impl SimilarityDetector {
     }
 }
 
-impl Default for SimilarityDetector {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 fn normalize(s: &str) -> String {
     let lowered: String = s.to_lowercase();
     lowered.split_whitespace().collect::<Vec<_>>().join(" ")
