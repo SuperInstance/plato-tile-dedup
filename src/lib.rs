@@ -36,13 +36,11 @@ pub enum QuestionType {
 
 /// Stop words excluded from keyword analysis (JC1's list + common additions)
 const STOPWORDS: &[&str] = &[
-    "what", "is", "the", "of", "in", "to", "for", "how", "why",
-    "are", "was", "were", "be", "been", "being", "have", "has", "had",
-    "do", "does", "did", "will", "would", "could", "should", "may",
-    "might", "shall", "can", "a", "an", "and", "or", "but", "if",
-    "it", "its", "this", "that", "these", "those", "on", "at", "by",
-    "with", "from", "about", "into", "through", "during", "before",
-    "after", "above", "below", "between", "under", "over",
+    "what", "is", "the", "of", "in", "to", "for", "how", "why", "are", "was", "were", "be", "been",
+    "being", "have", "has", "had", "do", "does", "did", "will", "would", "could", "should", "may",
+    "might", "shall", "can", "a", "an", "and", "or", "but", "if", "it", "its", "this", "that",
+    "these", "those", "on", "at", "by", "with", "from", "about", "into", "through", "during",
+    "before", "after", "above", "below", "between", "under", "over",
 ];
 
 /// 4-stage similarity detector
@@ -148,7 +146,11 @@ impl SimilarityDetector {
     fn stage1_exact(&self, q1: &str, q2: &str) -> f64 {
         let n1 = normalize(q1);
         let n2 = normalize(q2);
-        if n1 == n2 { 1.0 } else { 0.0 }
+        if n1 == n2 {
+            1.0
+        } else {
+            0.0
+        }
     }
 
     /// Stage 2: Keyword overlap (Jaccard index)
@@ -175,11 +177,19 @@ impl SimilarityDetector {
     fn stage4_structure(&self, q1: &str, q2: &str) -> f64 {
         let t1 = classify_question(q1);
         let t2 = classify_question(q2);
-        if t1 == t2 { 1.0 } else { 0.5 }
+        if t1 == t2 {
+            1.0
+        } else {
+            0.5
+        }
     }
 
     /// Batch detection against multiple candidates
-    pub fn find_candidates<'a>(&self, query: &str, candidates: &'a [&str]) -> Vec<(usize, SimilarityResult)> {
+    pub fn find_candidates(
+        &self,
+        query: &str,
+        candidates: &[&str],
+    ) -> Vec<(usize, SimilarityResult)> {
         let mut results: Vec<(usize, SimilarityResult)> = candidates
             .iter()
             .enumerate()
@@ -188,6 +198,12 @@ impl SimilarityDetector {
             .collect();
         results.sort_by(|a, b| b.1.weighted.partial_cmp(&a.1.weighted).unwrap());
         results
+    }
+}
+
+impl Default for SimilarityDetector {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -225,20 +241,28 @@ fn bag_of_words(text: &str) -> Vec<f64> {
 }
 
 fn cosine_similarity(a: &[f64], b: &[f64]) -> f64 {
-    if a.len() != b.len() { return 0.0; }
+    if a.len() != b.len() {
+        return 0.0;
+    }
     let dot: f64 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
     let mag_a: f64 = a.iter().map(|x| x * x).sum::<f64>().sqrt();
     let mag_b: f64 = b.iter().map(|x| x * x).sum::<f64>().sqrt();
-    if mag_a == 0.0 || mag_b == 0.0 { return 0.0; }
+    if mag_a == 0.0 || mag_b == 0.0 {
+        return 0.0;
+    }
     dot / (mag_a * mag_b)
 }
 
 fn classify_question(q: &str) -> QuestionType {
     let lower: String = q.to_lowercase();
- let lower = lower.trim();
-    if lower.starts_with("what is") || lower.starts_with("what are") || lower.starts_with("what's") {
+    let lower = lower.trim();
+    if lower.starts_with("what is") || lower.starts_with("what are") || lower.starts_with("what's")
+    {
         QuestionType::WhatIs
-    } else if lower.starts_with("how do") || lower.starts_with("how does") || lower.starts_with("how can") {
+    } else if lower.starts_with("how do")
+        || lower.starts_with("how does")
+        || lower.starts_with("how can")
+    {
         QuestionType::HowTo
     } else if lower.starts_with("why") {
         QuestionType::Why
@@ -266,7 +290,10 @@ mod tests {
     #[test]
     fn test_stage1_exact_match() {
         let det = SimilarityDetector::new();
-        let r = det.detect("What is the capital of France?", "What is the capital of France?");
+        let r = det.detect(
+            "What is the capital of France?",
+            "What is the capital of France?",
+        );
         assert_eq!(r.exact, 1.0);
         assert!(r.should_merge);
         assert_eq!(r.reason, "exact_match");
@@ -289,9 +316,16 @@ mod tests {
     #[test]
     fn test_stage2_keyword_overlap() {
         let det = SimilarityDetector::new();
-        let r = det.detect("What is the capital of France?", "Which city serves as France's capital?");
- // Keywords: {capital, france} ∩ {city, serves, france, capital} = {capital, france} / {capital, france, city, serves} = 0.5
-        assert!(r.keyword >= 0.4, "keyword overlap should be >= 0.4, got {}", r.keyword);
+        let r = det.detect(
+            "What is the capital of France?",
+            "Which city serves as France's capital?",
+        );
+        // Keywords: {capital, france} ∩ {city, serves, france, capital} = {capital, france} / {capital, france, city, serves} = 0.5
+        assert!(
+            r.keyword >= 0.4,
+            "keyword overlap should be >= 0.4, got {}",
+            r.keyword
+        );
     }
 
     #[test]
@@ -305,7 +339,11 @@ mod tests {
     fn test_stage3_embedding_similarity() {
         let det = SimilarityDetector::new();
         let r = det.detect("How to parse JSON in Rust?", "Parsing JSON data using Rust");
-        assert!(r.embedding > 0.3, "embedding should be > 0.3 for similar queries, got {}", r.embedding);
+        assert!(
+            r.embedding > 0.3,
+            "embedding should be > 0.3 for similar queries, got {}",
+            r.embedding
+        );
     }
 
     #[test]
@@ -325,7 +363,10 @@ mod tests {
     #[test]
     fn test_merge_decision_high_similarity() {
         let det = SimilarityDetector::new();
-        let r = det.detect("What is the capital city of France?", "Which city serves as France's capital?");
+        let r = det.detect(
+            "What is the capital city of France?",
+            "Which city serves as France's capital?",
+        );
         // keyword ~0.67, embedding ~0.89, structure 1.0
         // weighted = 0.1*0 + 0.3*0.67 + 0.5*0.89 + 0.1*1.0 = 0 + 0.201 + 0.445 + 0.1 = 0.746
         // May not meet 0.85 threshold with bag-of-words embeddings
@@ -357,7 +398,10 @@ mod tests {
             structure: 0.0,
         };
         let det = SimilarityDetector::with_weights(weights);
-        let r = det.detect("What is the capital of France?", "Which city serves as France's capital?");
+        let r = det.detect(
+            "What is the capital of France?",
+            "Which city serves as France's capital?",
+        );
         assert!(r.keyword >= 0.3);
     }
 
@@ -371,7 +415,7 @@ mod tests {
             "What is the weather?",
         ];
         let results = det.find_candidates("How do I parse JSON in Rust?", &candidates);
-        assert!(results.len() >= 1);
+        assert!(!results.is_empty());
         // First result should be the most similar
         assert!(results[0].1.weighted >= results.last().unwrap().1.weighted);
     }
@@ -387,12 +431,21 @@ mod tests {
     #[test]
     fn test_question_classification() {
         assert_eq!(classify_question("What is Rust?"), QuestionType::WhatIs);
-        assert_eq!(classify_question("How do I learn Python?"), QuestionType::HowTo);
+        assert_eq!(
+            classify_question("How do I learn Python?"),
+            QuestionType::HowTo
+        );
         assert_eq!(classify_question("Why does this fail?"), QuestionType::Why);
-        assert_eq!(classify_question("When was this written?"), QuestionType::When);
+        assert_eq!(
+            classify_question("When was this written?"),
+            QuestionType::When
+        );
         assert_eq!(classify_question("Where is the file?"), QuestionType::Where);
         assert_eq!(classify_question("Who wrote this?"), QuestionType::Who);
-        assert_eq!(classify_question("Which option is best?"), QuestionType::Which);
+        assert_eq!(
+            classify_question("Which option is best?"),
+            QuestionType::Which
+        );
         assert_eq!(classify_question("Does this compile?"), QuestionType::Does);
         assert_eq!(classify_question("Can I use this?"), QuestionType::Can);
         assert_eq!(classify_question("Hello world"), QuestionType::Other);
