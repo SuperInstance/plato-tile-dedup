@@ -90,6 +90,19 @@ fn critical_parts(text: &str) -> Vec<(String, String)> {
             (w.clone(), next.cloned().unwrap_or_default())
         })
         .collect();
+    // A minus sign is not part of any word; "2-3" is a range, not a sign.
+    let mut previous = ' ';
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if (c == '-' || c == '\u{2212}')
+            && !previous.is_alphanumeric()
+            && chars.peek().is_some_and(|n| n.is_numeric())
+        {
+            let digits: String = chars.clone().take_while(|n| n.is_numeric()).collect();
+            parts.push(("-".to_string(), digits));
+        }
+        previous = c;
+    }
     parts.sort();
     parts
 }
@@ -546,6 +559,8 @@ mod meaning_tests {
             (" when it isn't locked?", " when it is locked?"),
             (" copied from disk to tape?", " copied from tape to disk?"),
             (" in version 2?", " in version 3?"),
+            (" at offset -5?", " at offset 5?"),
+            (" at \u{2212}5 degrees?", " at 5 degrees?"),
         ] {
             let r = det.detect(&format!("{stem}{a}"), &format!("{stem}{b}"));
             assert!(!r.should_merge, "{a} / {b}: {}", r.weighted);
