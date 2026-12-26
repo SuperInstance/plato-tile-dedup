@@ -2,8 +2,11 @@
 //! From JC1's tile merge/split algorithms paper (1,470 lines)
 //! Stage 1: Exact match (fast reject) — 0.1 weight
 //! Stage 2: Keyword overlap (Jaccard) — 0.3 weight
-//! Stage 3: Embedding cosine (placeholder for real embeddings) — 0.5 weight
+//! Stage 3: Cosine of hashed character trigrams (not a semantic embedding) — 0.5 weight
 //! Stage 4: Structural similarity (question type classification) — 0.1 weight
+//!
+//! It compares spelling, not meaning. A merge is refused when the two questions
+//! differ in a negation, a direction or time word, a question word or a number.
 
 use std::collections::HashSet;
 
@@ -39,9 +42,57 @@ const STOPWORDS: &[&str] = &[
     "what", "is", "the", "of", "in", "to", "for", "how", "why", "are", "was", "were", "be", "been",
     "being", "have", "has", "had", "do", "does", "did", "will", "would", "could", "should", "may",
     "might", "shall", "can", "a", "an", "and", "or", "but", "if", "it", "its", "this", "that",
-    "these", "those", "on", "at", "by", "with", "from", "about", "into", "through", "during",
-    "before", "after", "above", "below", "between", "under", "over",
+    "these", "those", "at", "by", "about", "through", "during", "between", "as", "me", "my", "we",
 ];
+
+/// Words that change what is asked. Each is compared together with the word
+/// after it, so that "from a to b" differs from "from b to a".
+const CRITICAL: &[&str] = &[
+    "not", "no", "never", "without", "with", "nor", "cannot", "before", "after", "above", "below",
+    "under", "over", "on", "off", "in", "out", "up", "down", "from", "to", "into", "and", "or",
+    "true", "false", "what", "how", "why", "when", "where", "who", "which",
+];
+
+fn words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .replace('\u{2019}', "'")
+        .replace("can't", "cannot")
+        .replace("won't", "will not")
+        .replace("n't", " not")
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+fn critical_parts(text: &str) -> Vec<(String, String)> {
+    const FILLER: [&str; 9] = ["a", "an", "the", "do", "does", "did", "i", "you", "we"];
+    const ASKING: [&str; 6] = ["what", "how", "why", "when", "where", "who"];
+    let mut all = words(text);
+    all.retain(|w| !FILLER.contains(&w.as_str()));
+    // "how to" asks the same as "how do I"
+    let mut previous = String::new();
+    all.retain(|w| {
+        let keep = !(w == "to" && previous == "how");
+        previous.clone_from(w);
+        keep
+    });
+    let mut parts: Vec<(String, String)> = all
+        .iter()
+        .enumerate()
+        .filter(|(_, w)| CRITICAL.contains(&w.as_str()) || w.chars().any(char::is_numeric))
+        .map(|(i, w)| {
+            let next = if ASKING.contains(&w.as_str()) {
+                None
+            } else {
+                all.get(i + 1)
+            };
+            (w.clone(), next.cloned().unwrap_or_default())
+        })
+        .collect();
+    parts.sort();
+    parts
+}
 
 /// 4-stage similarity detector
 pub struct SimilarityDetector {
@@ -65,6 +116,12 @@ impl Default for SimilarityWeights {
             embedding: 0.5,
             structure: 0.1,
         }
+    }
+}
+
+impl Default for SimilarityDetector {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -116,11 +173,13 @@ impl SimilarityDetector {
             + self.weights.embedding * embedding
             + self.weights.structure * structure;
 
-        let (should_merge, reason) = if weighted >= self.merge_threshold {
+        let (should_merge, reason) = if critical_parts(q1) != critical_parts(q2) {
+            (false, "critical_words_differ".to_string())
+        } else if weighted >= self.merge_threshold {
             let reason = if keyword > 0.8 {
                 "high_keyword_overlap"
             } else if embedding > 0.85 {
-                "high_semantic_similarity"
+                "high_trigram_similarity"
             } else if structure == 1.0 && keyword > 0.5 {
                 "same_type_keyword_overlap"
             } else {
@@ -185,10 +244,10 @@ impl SimilarityDetector {
     }
 
     /// Batch detection against multiple candidates
-    pub fn find_candidates<'a>(
+    pub fn find_candidates(
         &self,
         query: &str,
-        candidates: &'a [&str],
+        candidates: &[&str],
     ) -> Vec<(usize, SimilarityResult)> {
         let mut results: Vec<(usize, SimilarityResult)> = candidates
             .iter()
@@ -196,7 +255,7 @@ impl SimilarityDetector {
             .map(|(i, c)| (i, self.detect(query, c)))
             .filter(|(_, r)| r.should_merge)
             .collect();
-        results.sort_by(|a, b| b.1.weighted.partial_cmp(&a.1.weighted).unwrap());
+        results.sort_by(|a, b| b.1.weighted.total_cmp(&a.1.weighted));
         results
     }
 }
@@ -207,11 +266,11 @@ fn normalize(s: &str) -> String {
 }
 
 fn extract_keywords(text: &str) -> HashSet<String> {
-    let stop_set: HashSet<String> = STOPWORDS.iter().map(|s| s.to_string()).collect();
-    text.to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| w.len() >= 3 && !stop_set.contains(*w))
-        .map(String::from)
+    words(text)
+        .into_iter()
+        .filter(|w| {
+            (w.len() >= 2 || w.chars().any(char::is_numeric)) && !STOPWORDS.contains(&w.as_str())
+        })
         .collect()
 }
 
@@ -409,7 +468,7 @@ mod tests {
             "What is the weather?",
         ];
         let results = det.find_candidates("How do I parse JSON in Rust?", &candidates);
-        assert!(results.len() >= 1);
+        assert!(!results.is_empty());
         // First result should be the most similar
         assert!(results[0].1.weighted >= results.last().unwrap().1.weighted);
     }
@@ -471,3 +530,34 @@ mod tests {
         assert!(r.weighted >= 0.0 && r.weighted <= 1.0);
     }
 }
+
+#[cfg(test)]
+mod meaning_tests {
+    use super::*;
+
+    #[test]
+    fn opposite_questions_are_not_merged() {
+        let det = SimilarityDetector::with_threshold(0.5);
+        let stem = "What happens to the shared project lock file";
+        for (a, b) in [
+            (" before a commit?", " after a commit?"),
+            (" when it is on?", " when it is off?"),
+            (" when it is locked?", " when it is not locked?"),
+            (" when it isn't locked?", " when it is locked?"),
+            (" copied from disk to tape?", " copied from tape to disk?"),
+            (" in version 2?", " in version 3?"),
+        ] {
+            let r = det.detect(&format!("{stem}{a}"), &format!("{stem}{b}"));
+            assert!(!r.should_merge, "{a} / {b}: {}", r.weighted);
+        }
+        let same = det.detect(
+            &format!("{stem} before a commit?"),
+            &format!("{stem}, before the commit"),
+        );
+        assert!(same.should_merge);
+    }
+}
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

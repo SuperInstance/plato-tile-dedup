@@ -1,8 +1,10 @@
 [package]
 name = "plato-tile-dedup"
-version = "2.0.0"
+version = "2.1.0"
 edition = "2021"
-description = "4-stage tile similarity detection — exact, keyword, embedding, structure"
+description = "4-stage question similarity detection — exact, keyword, character trigrams, question type"
 license = "MIT"
+repository = "https://github.com/SuperInstance/plato-tile-dedup"
+exclude = [".github/", "target/"]
 
 [dependencies]
