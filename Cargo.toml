@@ -1,6 +1,8 @@
 [package]
 name = "plato-tile-dedup"
-version = "2.1.0"
+version = "2.1.1"
+readme = "README.md"
+documentation = "https://docs.rs/plato-tile-dedup"
 edition = "2021"
 description = "4-stage question similarity detection — exact, keyword, character trigrams, question type"
 license = "MIT"
